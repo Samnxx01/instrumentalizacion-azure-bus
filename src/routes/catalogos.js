@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import AccessType from '../models/accessType.js';
+import { ofuscarId } from '../auth/ids.js';
 
 const router = Router();
 
@@ -8,7 +9,7 @@ router.get('/accesstype', async (req, res) => {
     try {
         const tipos = await AccessType.find().sort({ codigo: 1 }).lean();
         res.json({
-            accessTypes: tipos.map((t) => ({ id: t._id, codigo: t.codigo, nombre: t.nombre, descripcion: t.descripcion ?? null })),
+            accessTypes: tipos.map((t) => ({ id: ofuscarId(t._id), codigo: t.codigo, nombre: t.nombre, descripcion: t.descripcion ?? null })),
         });
     } catch (err) {
         console.error('❌', err.message);

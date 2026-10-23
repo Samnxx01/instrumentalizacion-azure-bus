@@ -1,21 +1,34 @@
+import { guardarConAuditoria } from '../core/cambiosAuditoria.js';
 import { Router } from 'express';
 import { body, param, validationResult } from 'express-validator';
 import RutaSeguridad from '../models/rutaSeguridad.js';
 import AccessType from '../models/accessType.js';
 import autenticar from '../middlewares/autenticar.js';
+import sesionOpcional from '../middlewares/sesionOpcional.js';
+import Rol from '../models/rol.js';
+import { rolPermite } from '../rutas/accesoRoles.js';
+import { permitir } from '../auth/permisos.js';
 import { moverRuta, normalizarOrden, siguienteOrden } from '../rutas/orden.js';
+import { idOfuscado, ofuscarId } from '../auth/ids.js';
 
 const router = Router();
 
+// Los ids salen ofuscados (src/auth/ids.js)
 const aDto = (r) => ({
-    id: r._id,
+    id: ofuscarId(r._id),
     path: r.path,
     componente: r.componente,
     titulo: r.titulo ?? null,
     orden: r.orden,
     activo: r.activo,
-    accessType: r.accessType && { id: r.accessType._id, codigo: r.accessType.codigo, nombre: r.accessType.nombre },
+    roles: r.roles ?? [],
+    accessType: r.accessType && { id: ofuscarId(r.accessType._id), codigo: r.accessType.codigo, nombre: r.accessType.nombre },
 });
+
+// Una ruta publica o privada con roles solo la ven usuarios con alguno de esos roles
+// (regla en src/rutas/accesoRoles.js). Sin sesion se devuelven todas: las que piden
+// sesion o rol redirigen al login en el frontend.
+const puedeVer = (usuario) => (ruta) => !usuario || rolPermite(usuario, ruta);
 
 const listar = (filtro) => RutaSeguridad.find(filtro)
     .populate('accessType', 'codigo nombre')
@@ -56,26 +69,56 @@ const validarRuta = [
     body('componente').isString().trim().matches(/^[A-Za-z][A-Za-z0-9]*$/)
         .withMessage('Nombre de componente invalido'),
     body('titulo').optional({ values: 'null' }).isString().trim().isLength({ max: 60 }),
-    body('accessType').isMongoId().withMessage('Tipo de acceso invalido'),
+    idOfuscado(body('accessType'), 'Tipo de acceso invalido'),
     body('activo').optional().isBoolean().toBoolean(),
+    body('roles').default([]).isArray({ max: 50 }).withMessage('roles debe ser una lista'),
+    body('roles.*').isString().trim().matches(/^[A-Z][A-Z0-9_]{1,39}$/).withMessage('Codigo de rol invalido'),
 ];
 
 const existeAccessType = async (id) => Boolean(await AccessType.exists({ _id: id }));
 
-const datosRuta = ({ path, componente, titulo, accessType, activo }) =>
-    ({ path, componente, titulo: titulo || undefined, accessType, activo });
+// Codigos de rol que no existen en la coleccion roles
+const rolesInexistentes = async (roles) => {
+    if (!roles.length) return [];
+    const existentes = await Rol.find({ codigo: { $in: roles } }, 'codigo').lean();
+    return roles.filter((rol) => !existentes.some((e) => e.codigo === rol));
+};
 
-// GET /api/rutas -> rutas activas (publico: el frontend las necesita antes de iniciar sesion)
-router.get('/', async (req, res) => {
+const datosRuta = ({ path, componente, titulo, accessType, activo, roles = [] }) =>
+    ({ path, componente, titulo: titulo || undefined, accessType, activo, roles: [...new Set(roles)] });
+
+// Valida accessType y roles; devuelve el mensaje de error o null
+const validarReferencias = async ({ accessType, roles = [] }) => {
+    if (!(await existeAccessType(accessType))) {
+        return 'El tipo de acceso no existe en el catalogo';
+    }
+    const faltantes = await rolesInexistentes(roles);
+    return faltantes.length ? `Roles inexistentes: ${faltantes.join(', ')}` : null;
+};
+
+// GET /api/rutas -> rutas activas (publico: el frontend las necesita antes de iniciar sesion).
+// Con sesion, solo las que permiten los roles del usuario.
+router.get('/', sesionOpcional, async (req, res) => {
     try {
-        res.json({ rutas: (await listar({ activo: true })).map(aDto) });
+        const rutas = (await listar({ activo: true })).filter(puedeVer(req.usuario));
+        res.json({ rutas: rutas.map(aDto) });
+    } catch (err) {
+        responderError(res, err);
+    }
+});
+
+// GET /api/rutas/roles -> roles que se pueden asignar a una ruta (pantalla de configuracion)
+router.get('/roles', autenticar, permitir('rutas.administrar'), async (req, res) => {
+    try {
+        const roles = await Rol.find({}, 'codigo nombre').sort({ codigo: 1 }).lean();
+        res.json({ roles: roles.map((r) => ({ codigo: r.codigo, nombre: r.nombre })) });
     } catch (err) {
         responderError(res, err);
     }
 });
 
 // GET /api/rutas/todas -> todas las rutas, incluidas las inactivas (pantalla de configuracion)
-router.get('/todas', autenticar, async (req, res) => {
+router.get('/todas', autenticar, permitir('rutas.administrar'), async (req, res) => {
     try {
         res.json({ rutas: (await listar({})).map(aDto) });
     } catch (err) {
@@ -84,12 +127,13 @@ router.get('/todas', autenticar, async (req, res) => {
 });
 
 // POST /api/rutas  body: { path, componente, titulo?, accessType, activo? }  (queda al final del orden)
-router.post('/', autenticar, validarRuta, async (req, res) => {
+router.post('/', autenticar, permitir('rutas.administrar'), validarRuta, async (req, res) => {
     if (hayErrores(req, res)) return;
 
     try {
-        if (!(await existeAccessType(req.body.accessType))) {
-            return res.status(400).json({ mensaje: 'El tipo de acceso no existe en el catalogo' });
+        const invalido = await validarReferencias(req.body);
+        if (invalido) {
+            return res.status(400).json({ mensaje: invalido });
         }
         const ruta = await RutaSeguridad.create({ ...datosRuta(req.body), orden: await siguienteOrden() });
         const [creada] = await listar({ _id: ruta._id });
@@ -100,14 +144,15 @@ router.post('/', autenticar, validarRuta, async (req, res) => {
 });
 
 // PUT /api/rutas/:id
-router.put('/:id', autenticar, param('id').isMongoId(), validarRuta, async (req, res) => {
+router.put('/:id', autenticar, permitir('rutas.administrar'), idOfuscado(param('id')), validarRuta, async (req, res) => {
     if (hayErrores(req, res)) return;
 
     try {
-        if (!(await existeAccessType(req.body.accessType))) {
-            return res.status(400).json({ mensaje: 'El tipo de acceso no existe en el catalogo' });
+        const invalido = await validarReferencias(req.body);
+        if (invalido) {
+            return res.status(400).json({ mensaje: invalido });
         }
-        const ruta = await RutaSeguridad.findByIdAndUpdate(req.params.id, datosRuta(req.body), {
+        const ruta = await guardarConAuditoria(RutaSeguridad, { _id: req.params.id }, datosRuta(req.body), {
             returnDocument: 'after',
             runValidators: true,
         });
@@ -122,7 +167,7 @@ router.put('/:id', autenticar, param('id').isMongoId(), validarRuta, async (req,
 });
 
 // DELETE /api/rutas/:id
-router.delete('/:id', autenticar, param('id').isMongoId(), async (req, res) => {
+router.delete('/:id', autenticar, permitir('rutas.administrar'), idOfuscado(param('id')), async (req, res) => {
     if (hayErrores(req, res)) return;
 
     try {
@@ -140,8 +185,8 @@ router.delete('/:id', autenticar, param('id').isMongoId(), async (req, res) => {
 // PATCH /api/rutas/:id/orden  body: { direccion: 'arriba' | 'abajo' }
 router.patch(
     '/:id/orden',
-    autenticar,
-    param('id').isMongoId(),
+    autenticar, permitir('rutas.administrar'),
+    idOfuscado(param('id')),
     body('direccion').isIn(['arriba', 'abajo']).withMessage("La direccion debe ser 'arriba' o 'abajo'"),
     async (req, res) => {
         if (hayErrores(req, res)) return;

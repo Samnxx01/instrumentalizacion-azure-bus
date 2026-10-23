@@ -1,3 +1,5 @@
+import { rolesService } from './seguridad.js';
+import mongoose from 'mongoose';
 import AccessType from '../models/accessType.js';
 import RutaSeguridad from '../models/rutaSeguridad.js';
 import { normalizarOrden } from '../rutas/orden.js';
@@ -12,7 +14,8 @@ const ACCESS_TYPES = [
 // Rutas iniciales: sin ellas no se podria entrar al login ni a la configuracion de rutas
 const RUTAS_INICIALES = [
     { path: '/login', componente: 'Login', titulo: 'Iniciar sesión', accessType: 'SOLO_INVITADO', orden: 1 },
-    { path: '/registro', componente: 'Registro', titulo: 'Crear cuenta', accessType: 'SOLO_INVITADO', orden: 2 },
+    // Privada: crear usuarios exige sesion (POST /api/auth/registro)
+    { path: '/registro', componente: 'Registro', titulo: 'Crear cuenta', accessType: 'PRIVADA', orden: 2 },
     { path: '/facturas', componente: 'Facturas', titulo: 'Facturas', accessType: 'PRIVADA', orden: 3 },
     { path: '/configuracion/rutas', componente: 'ConfiguracionRutas', titulo: 'Rutas', accessType: 'PRIVADA', orden: 4 },
 ];
@@ -20,6 +23,7 @@ const RUTAS_INICIALES = [
 // Idempotente: agrega los tipos de acceso que falten, crea las rutas solo si la coleccion
 // esta vacia y deja el orden consecutivo (1..n)
 export const cargarSemillas = async () => {
+    await rolesService.sembrarAdministrador();
     await AccessType.bulkWrite(ACCESS_TYPES.map((tipo) => ({
         updateOne: { filter: { codigo: tipo.codigo }, update: { $setOnInsert: tipo }, upsert: true },
     })));
@@ -30,6 +34,21 @@ export const cargarSemillas = async () => {
         await RutaSeguridad.insertMany(RUTAS_INICIALES.map((r) => ({ ...r, accessType: idPorCodigo[r.accessType] })));
         console.log(`✅ Rutas iniciales creadas en rutasseguridad: ${RUTAS_INICIALES.map((r) => r.path).join(', ')}`);
     }
+
+    const session = await mongoose.startSession();
+    try {
+        await session.withTransaction(async () => {
+            const existente = await RutaSeguridad.exists({ $or: [{ path: '/estado-servicios' }, { componente: 'EstadoServicios' }] }).session(session);
+            if (existente) return;
+            const privada = await AccessType.findOne({ codigo: 'PRIVADA' }).session(session).lean();
+            if (!privada) throw new Error('No existe el tipo de acceso PRIVADA');
+            const ultima = await RutaSeguridad.findOne().sort({ orden: -1 }).session(session).lean();
+            await RutaSeguridad.create([{
+                path: '/estado-servicios', componente: 'EstadoServicios', titulo: 'Estado de servicios',
+                accessType: privada._id, activo: true, orden: (ultima?.orden ?? 0) + 1,
+            }], { session });
+        });
+    } finally { await session.endSession(); }
 
     const renumeradas = await normalizarOrden();
     if (renumeradas) {

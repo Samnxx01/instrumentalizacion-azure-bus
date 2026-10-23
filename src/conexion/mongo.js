@@ -4,11 +4,15 @@ import { INDIGO_CONFIG } from '../env/env.js';
 import { cargarSemillas } from './semillas.js';
 // Registra los modelos para que sus colecciones se creen al conectar
 import '../models/usuario.js';
+import '../models/auditoriaUsuario.js';
+import '../models/rol.js';
 import '../models/accessType.js';
 import '../models/rutaSeguridad.js';
 import '../models/baseAuditoria.js';
 import '../models/rechazoSendgrid.js';
 import '../models/configuracionSitio.js';
+import '../models/newRelicEnviado.js';
+import '../models/retencionAuditoria.js';
 
 const { mongo } = INDIGO_CONFIG;
 

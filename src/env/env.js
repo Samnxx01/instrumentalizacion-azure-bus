@@ -31,11 +31,30 @@ export const INDIGO_CONFIG = {
     clientId: process.env.AZURE_CLIENT_ID,
     clientSecret: process.env.AZURE_CLIENT_SECRET,
     tenantId: process.env.AZURE_TENANT_ID,
+    // Opcional. Tiempo maximo por consulta SQL en ms (por defecto el de mssql: 15000)
+    requestTimeoutMs: Number(process.env.SQL_REQUEST_TIMEOUT_MS) || undefined,
+    // Opcional. Conexiones simultaneas por base (por defecto 10)
+    poolMax: Number(process.env.SQL_POOL_MAX) || 10,
   },
-  // Las bases a auditar y su fecha inicial se configuran en Mongo (coleccion basesauditoria)
-  auditoria: {
-    // Cada cuantos minutos se sincroniza automaticamente (0 = desactivado)
-    sincronizarCadaMinutos: Number(process.env.AUDIT_SYNC_MINUTOS) || 0,
+  // Procesos en paralelo (opcionales): cuantas bases se atienden a la vez
+  concurrencia: {
+    // Sincronizacion SendGrid -> Mongo (cada base consulta la API de SendGrid; mas alto puede dar 429)
+    sincronizacion: Number(process.env.SYNC_CONCURRENCIA) || 3,
+    // Consulta de notificaciones (dbo.spConsultarNotificacionesFactura en cada base)
+    notificaciones: Number(process.env.NOTIFICACIONES_CONCURRENCIA) || 5,
+  },
+  // Las bases a auditar, su fecha inicial y la programacion del watcher se configuran en Mongo
+  // desde el frontend (colecciones basesauditoria y configuracionsitio)
+  // New Relic: solo recibe los rechazos de SendGrid como eventos (Event API); sin APM
+  newRelic: {
+    // License key (INGEST - LICENSE) o Insert key; una User key (NRAK-) no sirve para enviar eventos
+    apiKey: process.env.APIKEY_NEW_RELIC,
+    // Id de la key en el panel de New Relic (solo referencia; la Event API no lo usa)
+    keyId: process.env.KEY_ID,
+    // Account ID de New Relic
+    account: process.env.ACCOUNT,
+    // Opcional: 'EU' si la cuenta esta en la region de Europa (por defecto US)
+    region: (process.env.NEW_RELIC_REGION || 'US').toUpperCase(),
   },
 
 };

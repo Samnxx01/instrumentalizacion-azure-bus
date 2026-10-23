@@ -1,10 +1,12 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { ofuscarId } from '../auth/ids.js';
 
 const RONDAS_BCRYPT = 10;
 
 const UsuarioSchema = new mongoose.Schema(
     {
+        roles: { type: [String], default: undefined },
         correo: {
             type: String,
             required: [true, 'El correo es obligatorio'],
@@ -40,7 +42,7 @@ UsuarioSchema.methods.compararContrasena = function (contrasena) {
 
 UsuarioSchema.methods.toJSON = function () {
     const { _id, __v, contrasena, ...datos } = this.toObject();
-    return { id: _id, ...datos };
+    return { id: ofuscarId(_id), ...datos };
 };
 
 export default mongoose.model('Usuario', UsuarioSchema);

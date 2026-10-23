@@ -2,7 +2,9 @@ import { INDIGO_CONFIG } from '../env/env.js';
 import { getPool } from './sql.js';
 import { conectarMongo } from './mongo.js';
 import BaseAuditoria from '../models/baseAuditoria.js';
-import { iniciarSincronizacionAutomatica } from '../auditoria/sincronizar.js';
+import { iniciarWatcher } from '../auditoria/watcher.js';
+import { iniciarLimpieza } from '../auditoria/limpieza.js';
+import { iniciarRetencionAuditoria } from '../auditoria/retencionUsuarios.js';
 
 const PORT = INDIGO_CONFIG.Port;
 const UrlProductions = INDIGO_CONFIG.UrlProduction
@@ -39,7 +41,11 @@ const conexion = async (server) => {
     server.listen(PORT, () => {
 
         console.log(`🚀 Servidor en ${UrlProductions}${PORT}`)
-        iniciarSincronizacionAutomatica();
+        // La programacion del watcher es un parametro en Mongo (Eventos de rechazos > Watcher)
+        iniciarWatcher().catch((err) => console.error('❌ Watcher: no se pudo iniciar:', err.message));
+        iniciarLimpieza().catch((err) => console.error('❌ Limpieza: no se pudo iniciar:', err.message));
+        // Retencion de la auditoria de usuarios por componente/accion (coleccion retencionauditoria)
+        iniciarRetencionAuditoria().catch((err) => console.error('❌ Retención de auditoría: no se pudo iniciar:', err.message));
     });
 };
 

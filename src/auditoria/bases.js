@@ -1,8 +1,10 @@
+import { guardarConAuditoria } from '../core/cambiosAuditoria.js';
 import BaseAuditoria from '../models/baseAuditoria.js';
 import { leerEmpresaDeBase } from '../empresas/empresas.js';
+import { ofuscarId } from '../auth/ids.js';
 
 export const aDto = (b) => ({
-    id: b._id,
+    id: ofuscarId(b._id),
     baseDatos: b.baseDatos,
     nit: b.nit,
     nombre: b.nombre ?? null,
@@ -33,7 +35,7 @@ export const crearBase = async (datos) =>
     aDto(await BaseAuditoria.create(await datosConEmpresa(datos)));
 
 export const actualizarBase = async (id, datos) => {
-    const base = await BaseAuditoria.findByIdAndUpdate(id, await datosConEmpresa(datos), {
+    const base = await guardarConAuditoria(BaseAuditoria, { _id: id }, await datosConEmpresa(datos), {
         returnDocument: 'after',
         runValidators: true,
     });

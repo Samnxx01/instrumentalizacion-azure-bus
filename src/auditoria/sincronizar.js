@@ -4,6 +4,8 @@ import BaseAuditoria from '../models/baseAuditoria.js';
 import RechazoSendgrid from '../models/rechazoSendgrid.js';
 import { INDIGO_CONFIG } from '../env/env.js';
 import { ESTADOS_AUDITADOS, ESTADOS_RESOLUCION, REGLAS } from './estados.js';
+import { enviarRechazosANewRelic } from './newrelic.js';
+import { crearEjecucionUnica, mapConLimite } from '../core/concurrencia.js';
 
 const LIMITE_SENDGRID = 1000;   // maximo por consulta en /v3/logs (no hay paginacion)
 const MAX_PAGINAS = 50;
@@ -123,7 +125,8 @@ const aRechazo = (m, { nit, baseDatos, inicio }) => {
         tipoDocumento: partes[3] || null,
         asunto,
         fromEmail: m.from_email ?? null,
-        toEmail: m.to_email ?? '',
+        // En minusculas: la regla de New Relic agrupa por destinatario
+        toEmail: (m.to_email ?? '').trim().toLowerCase(),
         estado: m.status,
         tipoFalla: regla.tipoFalla,
         esFinal: regla.esFinal,
@@ -133,17 +136,39 @@ const aRechazo = (m, { nit, baseDatos, inicio }) => {
     };
 };
 
-// Inserta las fallas nuevas y actualiza el reason de las que ya existian si cambio
-const guardarRechazos = async (rechazos) => {
+// Duplicado = misma empresa, factura, destinatario y estado (ej. la misma factura reenviada varias
+// veces al mismo correo y bloqueada cada vez). Sin factura (asunto no DIAN) cuenta cada mensaje.
+export const claveDuplicado = (r) => (r.factura
+    ? { nit: r.nit, factura: r.factura, toEmail: r.toEmail, estado: r.estado }
+    : { sgMessageId: r.sgMessageId, estado: r.estado });
+
+// Deja un rechazo por clave: el primer envio (el mas antiguo)
+const quitarDuplicados = (rechazos) => {
+    const unicos = new Map();
+    [...rechazos]
+        .sort((a, b) => a.fechaEnvio - b.fechaEnvio)
+        .forEach((r) => {
+            const clave = JSON.stringify(claveDuplicado(r));
+            if (!unicos.has(clave)) unicos.set(clave, r);
+        });
+    return [...unicos.values()];
+};
+
+// Inserta las fallas nuevas sin duplicados y actualiza el reason del mismo mensaje si cambio.
+// El upsert busca por la clave de duplicado: si ya hay un rechazo de esa factura, destinatario y
+// estado (aunque sea de otro envio), no se inserta otro.
+const guardarRechazos = async (todos) => {
+    const rechazos = quitarDuplicados(todos);
+    const duplicadosEnLote = todos.length - rechazos.length;
     if (rechazos.length === 0) {
-        return { insertados: 0, actualizados: 0 };
+        return { insertados: 0, actualizados: 0, duplicadosOmitidos: duplicadosEnLote };
     }
 
     const ahora = new Date();
     const resultado = await RechazoSendgrid.bulkWrite(rechazos.flatMap((r) => [
         {
             updateOne: {
-                filter: { sgMessageId: r.sgMessageId, estado: r.estado },
+                filter: claveDuplicado(r),
                 update: { $setOnInsert: { ...r, estadoResolucion: null, fechaRegistro: ahora, fechaActualizacion: ahora } },
                 upsert: true,
             },
@@ -156,7 +181,12 @@ const guardarRechazos = async (rechazos) => {
         },
     ]));
 
-    return { insertados: resultado.upsertedCount, actualizados: resultado.modifiedCount };
+    return {
+        insertados: resultado.upsertedCount,
+        actualizados: resultado.modifiedCount,
+        // Repetidos dentro de lo leido de SendGrid; los que ya estaban en Mongo simplemente no se insertan
+        duplicadosOmitidos: duplicadosEnLote,
+    };
 };
 
 // Marca en que termino cada deferred pendiente del NIT: primero por otra falla guardada del mismo
@@ -205,6 +235,8 @@ const sincronizarBase = async (base) => {
     const rechazos = fallas.map((m) => aRechazo(m, { nit, baseDatos: base.baseDatos, inicio })).filter(Boolean);
     const guardados = await guardarRechazos(rechazos);
     const deferred = await resolverDeferred(nit, resoluciones);
+    // Rechazos del NIT en Mongo que aun no estan en New Relic (si APIKEY_NEW_RELIC esta configurada)
+    const newRelic = INDIGO_CONFIG.newRelic.apiKey ? await enviarRechazosANewRelic(nit) : undefined;
 
     // Refresca la empresa por si cambio en INEMPRESU
     await BaseAuditoria.updateOne({ _id: base._id }, {
@@ -219,68 +251,46 @@ const sincronizarBase = async (base) => {
         baseDatos: base.baseDatos,
         nit,
         desde: desde.toISOString(),
+
         leidosSendGrid: fallas.length,
         ...guardados,
         ...deferred,
+        newRelic,
     };
 };
 
-let enCurso = false;
+// Una sincronizacion por base a la vez: bases distintas corren en paralelo y, si piden una base
+// que ya se esta sincronizando (ej. el watcher y un usuario), se espera esa misma ejecucion.
+const sincronizarUnaVez = crearEjecucionUnica();
 
-// Sincroniza las bases activas de basesauditoria, o solo las de los NIT indicados
+const sincronizarBaseSegura = (base) => sincronizarUnaVez(base.baseDatos, async () => {
+    try {
+        return await sincronizarBase(base);
+    } catch (err) {
+        console.error(`❌ Auditoria ${base.baseDatos}:`, err.message, err.detalle ?? '');
+        await BaseAuditoria.updateOne({ _id: base._id }, { ultimaSincronizacion: new Date(), ultimoError: err.message });
+        return { baseDatos: base.baseDatos, error: err.message };
+    }
+});
+
+// Bases que se estan sincronizando en este momento
+export const basesSincronizando = () => sincronizarUnaVez.enCurso();
+
+// Sincroniza las bases activas de basesauditoria, o solo las de los NIT indicados.
+// No bloquea otras sincronizaciones: atiende hasta SYNC_CONCURRENCIA bases en paralelo.
 export const sincronizarAuditoria = async ({ nits = [] } = {}) => {
-    if (enCurso) {
-        const error = new Error('Ya hay una sincronizacion en curso');
-        error.status = 409;
+    const bases = await BaseAuditoria
+        .find(nits.length ? { nit: { $in: nits } } : { activo: true })
+        .sort({ baseDatos: 1 })
+        .lean();
+    if (nits.length && bases.length === 0) {
+        const error = new Error(`Los NIT ${nits.join(', ')} no estan en las bases configuradas para la auditoria`);
+        error.status = 404;
         throw error;
     }
 
-    enCurso = true;
-    try {
-        const bases = await BaseAuditoria
-            .find(nits.length ? { nit: { $in: nits } } : { activo: true })
-            .sort({ baseDatos: 1 })
-            .lean();
-        if (nits.length && bases.length === 0) {
-            const error = new Error(`Los NIT ${nits.join(', ')} no estan en las bases configuradas para la auditoria`);
-            error.status = 404;
-            throw error;
-        }
-
-        const resultados = [];
-        for (const base of bases) {
-            try {
-                resultados.push(await sincronizarBase(base));
-            } catch (err) {
-                console.error(`❌ Auditoria ${base.baseDatos}:`, err.message, err.detalle ?? '');
-                await BaseAuditoria.updateOne({ _id: base._id }, { ultimaSincronizacion: new Date(), ultimoError: err.message });
-                resultados.push({ baseDatos: base.baseDatos, error: err.message });
-            }
-        }
-        return resultados;
-    } finally {
-        enCurso = false;
-    }
-};
-
-// Sincronizacion periodica segun AUDIT_SYNC_MINUTOS (0 = desactivada)
-export const iniciarSincronizacionAutomatica = () => {
-    const minutos = INDIGO_CONFIG.auditoria.sincronizarCadaMinutos;
-    if (!minutos) {
-        return;
-    }
-
-    const ejecutar = async () => {
-        try {
-            const resultados = await sincronizarAuditoria();
-            console.log('🔄 Auditoria SendGrid:', JSON.stringify(resultados));
-        } catch (err) {
-            console.error('❌ Auditoria SendGrid:', err.message);
-        } finally {
-            setTimeout(ejecutar, minutos * 60 * 1000);
-        }
-    };
-
-    console.log(`🔄 Auditoria SendGrid cada ${minutos} min`);
-    ejecutar();
+    const resultados = await mapConLimite(bases, INDIGO_CONFIG.concurrencia.sincronizacion, sincronizarBaseSegura);
+    return resultados.map((r, i) => (r.status === 'fulfilled'
+        ? r.value
+        : { baseDatos: bases[i].baseDatos, error: r.reason?.message ?? 'Error desconocido' }));
 };

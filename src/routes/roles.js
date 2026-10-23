@@ -1,0 +1,13 @@
+import { Router } from 'express';
+import { permitir } from '../auth/permisos.js';
+import { revelarId, ofuscarId } from '../auth/ids.js';
+import { rolesService } from '../conexion/seguridad.js';
+import { crearRolesController } from '../controllers/rolesController.js';
+const router = Router();
+const controller = crearRolesController(rolesService, { revelarId, ofuscarId });
+router.get('/acciones', permitir('roles.administrar'), controller.acciones);
+router.get('/usuarios', permitir('usuarios.administrar'), controller.usuarios);
+router.put('/usuarios/:id', permitir('usuarios.administrar'), controller.asignar);
+router.get('/', permitir('roles.administrar'), controller.listar);
+router.put('/:codigo', permitir('roles.administrar'), controller.guardar);
+export default router;

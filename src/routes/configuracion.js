@@ -1,8 +1,19 @@
+import { guardarConAuditoria } from '../core/cambiosAuditoria.js';
 import express, { Router } from 'express';
+import { body, validationResult } from 'express-validator';
 import ConfiguracionSitio from '../models/configuracionSitio.js';
+import RutaSeguridad from '../models/rutaSeguridad.js';
 import autenticar from '../middlewares/autenticar.js';
+import { permitir } from '../auth/permisos.js';
+import { idOfuscado, ofuscarId } from '../auth/ids.js';
 
+import TemaRepository from '../repositories/TemaRepository.js';
+import TemaService from '../services/TemaService.js';
+import { crearTemaController } from '../controllers/temaController.js';
 const router = Router();
+const temaController = crearTemaController(new TemaService(new TemaRepository(ConfiguracionSitio)));
+router.get('/tema', temaController.obtener);
+router.put('/tema', autenticar, permitir('configuracion.administrar'), temaController.guardar);
 
 const MAX_LOGO_BYTES = 512 * 1024;
 
@@ -21,15 +32,49 @@ const responderError = (res, err) => {
 };
 
 // GET /api/configuracion/sitio  (publico: el login tambien muestra el logo)
-// -> { logo: { tipo, actualizado } | null }
+// -> { logo: { tipo, actualizado } | null, rutaInicio: id | null }
 router.get('/sitio', async (req, res) => {
     try {
-        const config = await ConfiguracionSitio.findOne(CLAVE, 'logo.tipo logo.actualizado').lean();
-        res.json({ logo: config?.logo?.tipo ? { tipo: config.logo.tipo, actualizado: config.logo.actualizado } : null });
+        const config = await ConfiguracionSitio.findOne(CLAVE, 'logo.tipo logo.actualizado rutaInicio').lean();
+        res.json({
+            logo: config?.logo?.tipo ? { tipo: config.logo.tipo, actualizado: config.logo.actualizado } : null,
+            rutaInicio: ofuscarId(config?.rutaInicio),
+        });
     } catch (err) {
         responderError(res, err);
     }
 });
+
+// PUT /api/configuracion/inicio  body: { rutaInicio: id | null }
+// Pagina despues de iniciar sesion; debe ser una ruta PRIVADA. null = la primera privada por orden
+router.put(
+    '/inicio',
+    autenticar, permitir('configuracion.administrar'),
+    idOfuscado(body('rutaInicio').optional({ values: 'null' }), 'Ruta invalida'),
+    async (req, res) => {
+        const errores = validationResult(req);
+        if (!errores.isEmpty()) {
+            return res.status(400).json({ errores: errores.array() });
+        }
+
+        try {
+            const rutaInicio = req.body.rutaInicio ?? null;
+            if (rutaInicio) {
+                const ruta = await RutaSeguridad.findById(rutaInicio).populate('accessType', 'codigo').lean();
+                if (!ruta) {
+                    return res.status(404).json({ mensaje: 'La ruta no existe' });
+                }
+                if (ruta.accessType?.codigo !== 'PRIVADA') {
+                    return res.status(400).json({ mensaje: 'La página de inicio debe ser una ruta privada' });
+                }
+            }
+            await guardarConAuditoria(ConfiguracionSitio, CLAVE, { rutaInicio }, { upsert: true });
+            res.json({ rutaInicio: ofuscarId(rutaInicio) });
+        } catch (err) {
+            responderError(res, err);
+        }
+    }
+);
 
 // GET /api/configuracion/logo  (publico) -> la imagen; el frontend agrega ?v=<actualizado> para refrescar cache
 router.get('/logo', async (req, res) => {
@@ -54,7 +99,7 @@ router.get('/logo', async (req, res) => {
 // PUT /api/configuracion/logo  body: la imagen en binario (Content-Type image/png, image/jpeg o image/webp)
 router.put(
     '/logo',
-    autenticar,
+    autenticar, permitir('configuracion.administrar'),
     express.raw({ type: Object.keys(FIRMAS), limit: MAX_LOGO_BYTES }),
     async (req, res) => {
         const tipo = req.get('Content-Type')?.split(';')[0].trim();
@@ -69,7 +114,7 @@ router.put(
 
         try {
             const actualizado = new Date();
-            await ConfiguracionSitio.updateOne(CLAVE, { logo: { datos, tipo, actualizado } }, { upsert: true });
+            await guardarConAuditoria(ConfiguracionSitio, CLAVE, { logo: { datos, tipo, actualizado } }, { upsert: true });
             res.json({ logo: { tipo, actualizado } });
         } catch (err) {
             responderError(res, err);
@@ -78,9 +123,9 @@ router.put(
 );
 
 // DELETE /api/configuracion/logo -> vuelve al encabezado sin logo
-router.delete('/logo', autenticar, async (req, res) => {
+router.delete('/logo', autenticar, permitir('configuracion.administrar'), async (req, res) => {
     try {
-        await ConfiguracionSitio.updateOne(CLAVE, { $unset: { logo: 1 } });
+        await guardarConAuditoria(ConfiguracionSitio, CLAVE, { $unset: { logo: 1 } });
         res.status(204).end();
     } catch (err) {
         responderError(res, err);

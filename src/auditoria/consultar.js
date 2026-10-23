@@ -1,5 +1,6 @@
 import RechazoSendgrid from '../models/rechazoSendgrid.js';
 import BaseAuditoria from '../models/baseAuditoria.js';
+import { ofuscarId } from '../auth/ids.js';
 
 const POR_PAGINA = 5;
 
@@ -11,7 +12,7 @@ const medianocheColombia = (texto, diasMas = 0) => {
 };
 
 const aDto = (r) => ({
-    id: r._id,
+    id: ofuscarId(r._id),
     baseDatos: r.baseDatos,
     nit: r.nit,
     razonSocial: r.razonSocial ?? null,
@@ -48,11 +49,14 @@ export const construirFiltro = ({ nits = [], facturas = [], estados = [], pendie
     return filtro;
 };
 
-// Rechazos guardados en la coleccion auditresponsesend, paginados
+// Rechazos guardados en la coleccion auditresponsesend, paginados.
+// totales cuenta por estado sin el filtro de estado (si respeta empresa, facturas y fechas), para que
+// el frontend muestre todos los estados como filtros aunque haya uno elegido. total si usa el filtro completo.
 export const consultarAuditoria = async ({ pagina = 1, porPagina = POR_PAGINA, ...filtros }) => {
     const filtro = construirFiltro(filtros);
+    const sinEstado = construirFiltro({ ...filtros, estados: [], pendientes: false });
 
-    const [empresas, registros, totales] = await Promise.all([
+    const [empresas, registros, total, totales, pendientes] = await Promise.all([
         filtros.nits?.length
             ? BaseAuditoria.find({ nit: { $in: filtros.nits } }, 'nit nombre baseDatos').lean()
             : [],
@@ -61,13 +65,16 @@ export const consultarAuditoria = async ({ pagina = 1, porPagina = POR_PAGINA, .
             .skip((pagina - 1) * porPagina)
             .limit(porPagina)
             .lean(),
-        RechazoSendgrid.aggregate([{ $match: filtro }, { $group: { _id: '$estado', total: { $sum: 1 } } }]),
+        RechazoSendgrid.countDocuments(filtro),
+        RechazoSendgrid.aggregate([{ $match: sinEstado }, { $group: { _id: '$estado', total: { $sum: 1 } } }]),
+        RechazoSendgrid.countDocuments({ ...sinEstado, estado: 'deferred', estadoResolucion: null }),
     ]);
 
     return {
         empresas: empresas.map(({ nit, nombre, baseDatos }) => ({ nit, nombre, baseDatos })),
-        totales: Object.fromEntries(totales.map((t) => [t._id, t.total])),
-        total: totales.reduce((suma, t) => suma + t.total, 0),
+        // Por estado, mas 'pendientes' (deferred sin resolver)
+        totales: { ...Object.fromEntries(totales.map((t) => [t._id, t.total])), pendientes },
+        total,
         pagina,
         porPagina,
         registros: registros.map(aDto),

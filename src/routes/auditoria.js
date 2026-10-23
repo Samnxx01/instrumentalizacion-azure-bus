@@ -1,12 +1,38 @@
+import { permitir } from '../auth/permisos.js';
 import { Router } from 'express';
-import { body, param, validationResult } from 'express-validator';
+import { body, matchedData, param, query, validationResult } from 'express-validator';
 import { sincronizarAuditoria } from '../auditoria/sincronizar.js';
 import { consultarAuditoria } from '../auditoria/consultar.js';
 import { exportarAuditoria } from '../auditoria/exportar.js';
 import { actualizarBase, crearBase, eliminarBase, listarBases } from '../auditoria/bases.js';
 import { ESTADOS_AUDITADOS } from '../auditoria/estados.js';
+import { idOfuscado } from '../auth/ids.js';
+import { enviarRechazosANewRelic, estadoNewRelic } from '../auditoria/newrelic.js';
+import { ejecutarAhora, estadoWatcher, guardarProgramacion } from '../auditoria/watcher.js';
+import {
+    contarDuplicados,
+    contarEliminables,
+    eliminarDuplicados,
+    ejecutarLimpiezaAhora,
+    estadoLimpieza,
+    guardarProgramacion as guardarLimpieza,
+    LIMITES_FRECUENCIA,
+} from '../auditoria/limpieza.js';
 
 const router = Router();
+router.use((req, res, next) => {
+    const path = req.path.toLowerCase().replace(/\/+$/, '') || '/';
+    let accion;
+    if (path === '/') accion = 'auditoria.consultar';
+    else if (path === '/exportar') accion = 'auditoria.exportar';
+    else if (path === '/sincronizar') accion = 'auditoria.sincronizar';
+    else if (path === '/bases' || path.startsWith('/bases/')) accion = 'bases.administrar';
+    else if (path === '/watcher' || path.startsWith('/watcher/')) accion = req.method === 'GET' ? 'auditoria.consultar' : 'watcher.administrar';
+    else if (path === '/limpieza' || path.startsWith('/limpieza/') || path === '/duplicados' || path.startsWith('/duplicados/')) accion = 'limpieza.administrar';
+    else if (path === '/newrelic' || path.startsWith('/newrelic/')) accion = req.method === 'GET' ? 'auditoria.consultar' : 'newrelic.enviar';
+    if (!accion) return res.status(403).json({ mensaje: 'Accion sin permiso definido' });
+    return permitir(accion)(req, res, next);
+});
 
 const hayErrores = (req, res) => {
     const errores = validationResult(req);
@@ -114,6 +140,150 @@ const validarBase = [
     body('activo').optional().isBoolean().toBoolean(),
 ];
 
+// GET /api/sendgrid/auditoria/watcher -> ultima vuelta del watcher, proxima y estado de New Relic
+router.get('/watcher', async (req, res) => {
+    try {
+        res.json(await estadoWatcher());
+    } catch (err) {
+        responderError(res, err);
+    }
+});
+
+// PUT /api/sendgrid/auditoria/watcher  body: { activo: boolean, cadaMinutos: 1..1440 }
+// Programacion del watcher (parametro en Mongo); aplica de inmediato, sin reiniciar
+router.put(
+    '/watcher',
+    body('activo').isBoolean().withMessage('activo debe ser true o false').toBoolean(),
+    body('cadaMinutos').isInt({ min: 1, max: 1440 }).withMessage('cadaMinutos debe estar entre 1 y 1440').toInt(),
+    async (req, res) => {
+        if (hayErrores(req, res)) return;
+
+        try {
+            await guardarProgramacion(req.body);
+            res.json(await estadoWatcher());
+        } catch (err) {
+            responderError(res, err);
+        }
+    }
+);
+
+// GET /api/sendgrid/auditoria/limpieza[?diasRetencion=N]
+// Programacion de la eliminacion de rechazos antiguos, ultima ejecucion y cuantos se borrarian.
+// Con diasRetencion calcula la vista previa para ese valor sin guardarlo.
+router.get(
+    '/limpieza',
+    query('diasRetencion').optional().isInt({ min: 31, max: 3650 }).toInt(),
+    async (req, res) => {
+        if (hayErrores(req, res)) return;
+
+        try {
+            const estado = await estadoLimpieza();
+            // Express 5: req.query es de solo lectura; el valor ya convertido viene en matchedData
+            const { diasRetencion } = matchedData(req, { locations: ['query'] });
+            res.json(diasRetencion ? { ...estado, ...(await contarEliminables(diasRetencion)) } : estado);
+        } catch (err) {
+            responderError(res, err);
+        }
+    }
+);
+
+// PUT /api/sendgrid/auditoria/limpieza
+// body: { activo, diasRetencion: 31..3650, unidad: 'horas' | 'dias', cada, hora: 0..23 }
+// Frecuencia: cada 1..168 horas, o cada 1..365 dias a la hora indicada (Colombia).
+// Sin unidad/cada se asume cada 1 dia (como antes).
+router.put(
+    '/limpieza',
+    body('activo').isBoolean().withMessage('activo debe ser true o false').toBoolean(),
+    body('diasRetencion').isInt({ min: 31, max: 3650 })
+        .withMessage('La retención debe estar entre 31 y 3650 días (SendGrid guarda 30)').toInt(),
+    body('unidad').default('dias').isIn(['horas', 'dias']).withMessage("La unidad debe ser 'horas' o 'dias'"),
+    body('cada').default(1).isInt().toInt()
+        .custom((cada, { req }) => {
+            const { min, max } = LIMITES_FRECUENCIA[req.body.unidad] ?? LIMITES_FRECUENCIA.dias;
+            if (cada < min || cada > max) {
+                throw new Error(`La frecuencia debe estar entre ${min} y ${max} ${req.body.unidad === 'horas' ? 'horas' : 'días'}`);
+            }
+            return true;
+        }),
+    body('hora').isInt({ min: 0, max: 23 }).withMessage('La hora debe estar entre 0 y 23').toInt(),
+    async (req, res) => {
+        if (hayErrores(req, res)) return;
+
+        try {
+            const { activo, diasRetencion, unidad, cada, hora } = req.body;
+            await guardarLimpieza({ activo, diasRetencion, unidad, cada, hora });
+            res.json(await estadoLimpieza());
+        } catch (err) {
+            responderError(res, err);
+        }
+    }
+);
+
+// GET /api/sendgrid/auditoria/duplicados -> rechazos repetidos ya guardados (mismo NIT, factura, destinatario y estado)
+router.get('/duplicados', async (req, res) => {
+    try {
+        res.json(await contarDuplicados());
+    } catch (err) {
+        responderError(res, err);
+    }
+});
+
+// POST /api/sendgrid/auditoria/duplicados/eliminar -> deja el primero de cada grupo. No se puede deshacer
+router.post('/duplicados/eliminar', async (req, res) => {
+    try {
+        res.json(await eliminarDuplicados());
+    } catch (err) {
+        responderError(res, err);
+    }
+});
+
+// POST /api/sendgrid/auditoria/limpieza/ejecutar -> elimina ya con la retencion guardada
+router.post('/limpieza/ejecutar', async (req, res) => {
+    try {
+        await ejecutarLimpiezaAhora();
+        res.json(await estadoLimpieza());
+    } catch (err) {
+        responderError(res, err);
+    }
+});
+
+// POST /api/sendgrid/auditoria/watcher/ejecutar -> lanza una vuelta ya (409 si hay una en curso)
+router.post('/watcher/ejecutar', async (req, res) => {
+    try {
+        ejecutarAhora();
+        res.status(202).json(await estadoWatcher());
+    } catch (err) {
+        responderError(res, err);
+    }
+});
+
+// GET /api/sendgrid/auditoria/newrelic
+// Valida la coleccion de Mongo: cuantos rechazos hay, cuantos ya estan en New Relic y cuantos faltan
+router.get('/newrelic', async (req, res) => {
+    try {
+        res.json(await estadoNewRelic());
+    } catch (err) {
+        responderError(res, err);
+    }
+});
+
+// POST /api/sendgrid/auditoria/newrelic/enviar  body: { nits?: string[] }
+// Envia a New Relic los rechazos pendientes de Mongo, sin sincronizar con SendGrid
+router.post('/newrelic/enviar', validarNits, async (req, res) => {
+    if (hayErrores(req, res)) return;
+
+    try {
+        const nits = req.body.nits?.length ? req.body.nits : [undefined];
+        const resultados = [];
+        for (const nit of nits) {
+            resultados.push({ nit: nit ?? 'todos', ...(await enviarRechazosANewRelic(nit)) });
+        }
+        res.json({ resultados, estado: await estadoNewRelic() });
+    } catch (err) {
+        responderError(res, err);
+    }
+});
+
 // GET /api/sendgrid/auditoria/bases
 router.get('/bases', async (req, res) => {
     try {
@@ -136,7 +306,7 @@ router.post('/bases', validarBase, async (req, res) => {
 });
 
 // PUT /api/sendgrid/auditoria/bases/:id  body: { baseDatos, fechaInicial, activo? }
-router.put('/bases/:id', param('id').isMongoId(), validarBase, async (req, res) => {
+router.put('/bases/:id', idOfuscado(param('id')), validarBase, async (req, res) => {
     if (hayErrores(req, res)) return;
 
     try {
@@ -151,7 +321,7 @@ router.put('/bases/:id', param('id').isMongoId(), validarBase, async (req, res) 
 });
 
 // DELETE /api/sendgrid/auditoria/bases/:id  (los rechazos ya guardados se conservan)
-router.delete('/bases/:id', param('id').isMongoId(), async (req, res) => {
+router.delete('/bases/:id', idOfuscado(param('id')), async (req, res) => {
     if (hayErrores(req, res)) return;
 
     try {

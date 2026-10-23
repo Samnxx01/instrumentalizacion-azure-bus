@@ -27,6 +27,9 @@ const RutaSeguridadSchema = new mongoose.Schema(
             ref: 'AccessType',
             required: [true, 'El tipo de acceso es obligatorio'],
         },
+        // Roles (codigo) que ven la ruta. Vacio = todos los usuarios con sesion.
+        // Solo aplica a rutas privadas; quien tiene 'rutas.administrar' ve todas.
+        roles: { type: [String], default: [] },
         // Consecutivo 1..n; lo asigna el backend (ver src/rutas/orden.js)
         orden: { type: Number, min: 1 },
         activo: { type: Boolean, default: true },
