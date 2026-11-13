@@ -7,6 +7,7 @@ import autenticar from '../middlewares/autenticar.js';
 import sesionOpcional from '../middlewares/sesionOpcional.js';
 import Rol from '../models/rol.js';
 import { rolPermite } from '../rutas/accesoRoles.js';
+import { normalizarRolesDeRutas } from '../rutas/normalizarRoles.js';
 import { permitir } from '../auth/permisos.js';
 import { moverRuta, normalizarOrden, siguienteOrden } from '../rutas/orden.js';
 import { idOfuscado, ofuscarId } from '../auth/ids.js';
@@ -21,7 +22,7 @@ const aDto = (r) => ({
     titulo: r.titulo ?? null,
     orden: r.orden,
     activo: r.activo,
-    roles: r.roles ?? [],
+    roles: (r.roles ?? []).map(ofuscarId),
     accessType: r.accessType && { id: ofuscarId(r.accessType._id), codigo: r.accessType.codigo, nombre: r.accessType.nombre },
 });
 
@@ -30,10 +31,10 @@ const aDto = (r) => ({
 // sesion o rol redirigen al login en el frontend.
 const puedeVer = (usuario) => (ruta) => !usuario || rolPermite(usuario, ruta);
 
-const listar = (filtro) => RutaSeguridad.find(filtro)
+const listar = async (filtro) => normalizarRolesDeRutas(await RutaSeguridad.find(filtro)
     .populate('accessType', 'codigo nombre')
     .sort({ orden: 1, path: 1 })
-    .lean();
+    .lean());
 
 const hayErrores = (req, res) => {
     const errores = validationResult(req);
@@ -72,16 +73,16 @@ const validarRuta = [
     idOfuscado(body('accessType'), 'Tipo de acceso invalido'),
     body('activo').optional().isBoolean().toBoolean(),
     body('roles').default([]).isArray({ max: 50 }).withMessage('roles debe ser una lista'),
-    body('roles.*').isString().trim().matches(/^[A-Z][A-Z0-9_]{1,39}$/).withMessage('Codigo de rol invalido'),
+    idOfuscado(body('roles.*'), 'Id de rol invalido'),
 ];
 
 const existeAccessType = async (id) => Boolean(await AccessType.exists({ _id: id }));
 
-// Codigos de rol que no existen en la coleccion roles
+// IDs de rol que no existen en la coleccion roles
 const rolesInexistentes = async (roles) => {
     if (!roles.length) return [];
-    const existentes = await Rol.find({ codigo: { $in: roles } }, 'codigo').lean();
-    return roles.filter((rol) => !existentes.some((e) => e.codigo === rol));
+    const existentes = await Rol.find({ _id: { $in: roles } }, '_id').lean();
+    return roles.filter((rol) => !existentes.some((e) => String(e._id) === String(rol)));
 };
 
 const datosRuta = ({ path, componente, titulo, accessType, activo, roles = [] }) =>
@@ -111,7 +112,7 @@ router.get('/', sesionOpcional, async (req, res) => {
 router.get('/roles', autenticar, permitir('rutas.administrar'), async (req, res) => {
     try {
         const roles = await Rol.find({}, 'codigo nombre').sort({ codigo: 1 }).lean();
-        res.json({ roles: roles.map((r) => ({ codigo: r.codigo, nombre: r.nombre })) });
+        res.json({ roles: roles.map((r) => ({ id: ofuscarId(r._id), codigo: r.codigo, nombre: r.nombre })) });
     } catch (err) {
         responderError(res, err);
     }

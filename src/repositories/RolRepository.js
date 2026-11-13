@@ -6,12 +6,12 @@ export default class RolRepository extends IRolRepository {
         return Rol.find().sort({ codigo: 1 }).lean();
     }
 
-    buscarPorCodigos(codigos) {
-        return codigos?.length ? Rol.find({ codigo: { $in: codigos } }).lean() : Promise.resolve([]);
+    buscarPorIds(ids) {
+        return ids?.length ? Rol.find({ _id: { $in: ids } }).lean() : Promise.resolve([]);
     }
 
-    contarPorCodigos(codigos) {
-        return Rol.countDocuments({ codigo: { $in: codigos } });
+    contarPorIds(ids) {
+        return Rol.countDocuments({ _id: { $in: ids } });
     }
 
     guardar(codigo, { nombre, acciones }, { session } = {}) {

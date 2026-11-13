@@ -43,6 +43,12 @@ export const INDIGO_CONFIG = {
     // Consulta de notificaciones (dbo.spConsultarNotificacionesFactura en cada base)
     notificaciones: Number(process.env.NOTIFICACIONES_CONCURRENCIA) || 5,
   },
+  // Watcher de reenvios de notificaciones (opcionales): cada cuanto revisa y cuanto espera antes de
+  // dar por no confirmado un reenvio
+  reenvios: {
+    cadaMinutos: Number(process.env.REENVIOS_CADA_MINUTOS) || 5,
+    horasMaximas: Number(process.env.REENVIOS_HORAS_MAXIMAS) || 24,
+  },
   // Las bases a auditar, su fecha inicial y la programacion del watcher se configuran en Mongo
   // desde el frontend (colecciones basesauditoria y configuracionsitio)
   // New Relic: solo recibe los rechazos de SendGrid como eventos (Event API); sin APM

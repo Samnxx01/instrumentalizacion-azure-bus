@@ -5,6 +5,7 @@ import BaseAuditoria from '../models/baseAuditoria.js';
 import { iniciarWatcher } from '../auditoria/watcher.js';
 import { iniciarLimpieza } from '../auditoria/limpieza.js';
 import { iniciarRetencionAuditoria } from '../auditoria/retencionUsuarios.js';
+import { iniciarWatcherReenvios } from '../reenvios/watcher.js';
 
 const PORT = INDIGO_CONFIG.Port;
 const UrlProductions = INDIGO_CONFIG.UrlProduction
@@ -46,6 +47,8 @@ const conexion = async (server) => {
         iniciarLimpieza().catch((err) => console.error('❌ Limpieza: no se pudo iniciar:', err.message));
         // Retencion de la auditoria de usuarios por componente/accion (coleccion retencionauditoria)
         iniciarRetencionAuditoria().catch((err) => console.error('❌ Retención de auditoría: no se pudo iniciar:', err.message));
+        // Seguimiento de reenvios de notificaciones marcados desde Envios dropped
+        iniciarWatcherReenvios();
     });
 };
 

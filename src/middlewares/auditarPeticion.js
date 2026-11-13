@@ -22,7 +22,7 @@ export const crearAuditarPeticion = (service, resolverUsuario = async () => null
         finalizada = true;
         const publicar = () => {
             if (!interrumpido && res.statusCode < 400 && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-                const esConsulta = req.method === 'POST' && ['/api/notificaciones/facturas', '/api/sendgrid/facturas', '/api/sendgrid/logs', '/api/sendgrid/auditoria', '/api/sendgrid/auditoria/exportar'].includes(endpoint);
+                const esConsulta = req.method === 'POST' && ['/api/notificaciones/facturas', '/api/sendgrid/facturas', '/api/dropped/consultar', '/api/dropped/trazabilidad', '/api/dropped/facturas-afectadas', '/api/sendgrid/logs', '/api/sendgrid/auditoria', '/api/sendgrid/auditoria/exportar'].includes(endpoint);
                 if (!esConsulta) publicarCambio(endpoint.startsWith('/api/configuracion') ? 'sitio' : 'datos');
             }
         };

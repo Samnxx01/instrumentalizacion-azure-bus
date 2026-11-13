@@ -10,8 +10,8 @@ export default class AuthService {
     }
 
     // Acciones permitidas: la union de las acciones de los roles del usuario
-    async accionesDe(codigosRoles) {
-        const roles = await this.roles.buscarPorCodigos(codigosRoles ?? []);
+    async accionesDe(idsRoles) {
+        const roles = await this.roles.buscarPorIds(idsRoles ?? []);
         return [...new Set(roles.flatMap((r) => r.acciones ?? []))];
     }
 

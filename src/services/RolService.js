@@ -40,12 +40,12 @@ export default class RolService {
         if (!Array.isArray(roles) || roles.some((r) => typeof r !== 'string')) {
             throw solicitudInvalida('Usuario o roles invalidos');
         }
-        const codigos = [...new Set(roles)];
+        const ids = [...new Set(roles)];
         return transaccion(async (session) => {
-            if (await this.roles.contarPorCodigos(codigos) !== codigos.length) {
+            if (await this.roles.contarPorIds(ids) !== ids.length) {
                 throw solicitudInvalida('Hay roles inexistentes');
             }
-            const usuario = await this.usuarios.actualizarRoles(idUsuario, codigos, { session });
+            const usuario = await this.usuarios.actualizarRoles(idUsuario, ids, { session });
             if (!usuario) throw noEncontrado('Usuario inexistente');
             return usuario;
         });

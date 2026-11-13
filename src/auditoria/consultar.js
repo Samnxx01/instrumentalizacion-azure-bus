@@ -27,12 +27,21 @@ const aDto = (r) => ({
     fechaResolucion: r.fechaResolucion ?? null,
 });
 
+const escaparRegex = (texto) => texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Correo completo -> igual al correo; parte -> que lo contenga. Siempre sin distinguir mayusculas
+export const patronDestinatario = (texto) => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(texto)
+    ? new RegExp(`^${escaparRegex(texto)}$`, 'i')
+    : new RegExp(escaparRegex(texto), 'i'));
+
 // Filtro de Mongo a partir de los filtros de la pantalla. Listas vacias = sin filtro.
 // pendientes: ademas de los estados elegidos, los deferred que aun no se sabe en que terminaron
-export const construirFiltro = ({ nits = [], facturas = [], estados = [], pendientes, desde, hasta }) => {
+// destinatarios: correo completo = igual; parte del correo = contiene (sin distinguir mayusculas)
+export const construirFiltro = ({ nits = [], facturas = [], destinatarios = [], estados = [], pendientes, desde, hasta }) => {
     const filtro = {};
     if (nits.length) filtro.nit = { $in: nits };
     if (facturas.length) filtro.factura = { $in: facturas };
+    if (destinatarios.length) filtro.toEmail = { $in: destinatarios.map(patronDestinatario) };
 
     const porEstado = [];
     if (estados.length) porEstado.push({ estado: { $in: estados } });

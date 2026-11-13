@@ -8,5 +8,6 @@ export class IUsuariosRepository {
     buscarPorCorreo(correo) { throw new Error('Implementar buscarPorCorreo'); }
     contar() { throw new Error('Implementar contar'); }
     crear(datos, session) { throw new Error('Implementar crear'); }
-    asignarRoles(id, roles, session) { throw new Error('Implementar asignarRoles'); }
+    cambiarContrasenasPorRoles(roles, excluirId, contrasena, session) { throw new Error('Implementar cambiarContrasenasPorRoles'); }
+    asignarRoles(id, roles, session, verificado, contrasena) { throw new Error('Implementar asignarRoles'); }
 }

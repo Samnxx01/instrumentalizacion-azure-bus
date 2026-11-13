@@ -1,5 +1,6 @@
 import RechazoSendgrid from '../models/rechazoSendgrid.js';
 import IRechazoRepository from '../interfaces/IRechazoRepository.js';
+import { patronDestinatario } from '../auditoria/consultar.js';
 
 // 'YYYY-MM-DD' (hora Colombia) -> medianoche Colombia en UTC
 const medianocheColombia = (texto, diasMas = 0) => {
@@ -10,10 +11,11 @@ const medianocheColombia = (texto, diasMas = 0) => {
 
 // Filtros de la pantalla -> filtro de Mongo. Listas vacias = sin filtro.
 // pendientes: ademas de los estados elegidos, los deferred que aun no se sabe en que terminaron
-const filtroDe = ({ nits = [], facturas = [], estados = [], pendientes, desde, hasta } = {}) => {
+const filtroDe = ({ nits = [], facturas = [], destinatarios = [], estados = [], pendientes, desde, hasta } = {}) => {
     const filtro = {};
     if (nits.length) filtro.nit = { $in: nits };
     if (facturas.length) filtro.factura = { $in: facturas };
+    if (destinatarios.length) filtro.toEmail = { $in: destinatarios.map(patronDestinatario) };
 
     const porEstado = [];
     if (estados.length) porEstado.push({ estado: { $in: estados } });

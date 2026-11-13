@@ -12,5 +12,5 @@ export const rolPermite = (usuario, ruta) => {
     if (!restringePorRol(ruta)) return true;
     if (!usuario) return false;
     if (usuario.acciones?.includes('rutas.administrar')) return true;
-    return ruta.roles.some((rol) => usuario.roles?.includes(rol));
+    return ruta.roles.some((rol) => usuario.roles?.some(id => String(id) === String(rol)));
 };

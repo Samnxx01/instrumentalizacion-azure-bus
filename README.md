@@ -626,7 +626,7 @@ Usa siempre `.input()` para los parámetros y nunca concatenes valores en el SQL
 
 ## Roles y acciones
 
-La coleccion roles almacena codigo, nombre y acciones. Los usuarios pueden tener una lista roles con los codigos asignados. Al arrancar se crea el rol ADMINISTRADOR con todas las acciones si no existe y se asocia al unico usuario registrado cuando no hay administrador. No se crean usuarios ni se asignan roles a todos los usuarios. Si hay varios usuarios y ninguno es administrador, la semilla requiere identificar el destinatario y detiene la inicializacion. Si no hay usuarios, la asignacion queda pendiente hasta un arranque con un usuario registrado.
+La coleccion roles almacena codigo, nombre y acciones. Los usuarios y las rutas guardan roles como referencias ObjectId; la API los envia como IDs ofuscados. Al arrancar se crea el rol ADMINISTRADOR con todas las acciones si no existe y se asocia al unico usuario registrado cuando no hay administrador. No se crean usuarios ni se asignan roles a todos los usuarios. Si hay varios usuarios y ninguno es administrador, la semilla requiere identificar el destinatario y detiene la inicializacion. Si no hay usuarios, la asignacion queda pendiente hasta un arranque con un usuario registrado.
 
 Endpoints con sesion y permiso:
 
@@ -716,3 +716,63 @@ Las escrituras HTTP exitosas emiten invalidaciones; las consultas POST no las ge
 ConfiguracionApariencia es un componente independiente integrado en Configuracion de rutas. GET /api/configuracion/tema devuelve el tema publico, PUT requiere configuracion.administrar, validacion de todos los colores #RRGGBB y escritura con session. El tema queda en configuracionsitio.tema, sin valores ni paletas sembradas. Hasta configurarlo se usan colores nativos del navegador para permitir el acceso; no se persiste una paleta predeterminada. Cambios se aplican al guardar y se notifican a otras pantallas conectadas. Se audita como ConfiguracionApariencia.
 
 La carga inicial espera configuracion de logo/tema y muestra una animacion del logo existente; no inventa un logo si no esta configurado y respeta movimiento reducido. No se ejecutaron consultas a bases de datos durante el desarrollo.
+
+
+## Verificacion y roles de usuarios
+
+En **Configuracion de rutas > Administrar usuarios** se puede buscar por correo,
+editar los roles y marcar o desmarcar **Usuario verificado**. Requiere la accion
+`usuarios.administrar`; el catalogo de roles de este modal no requiere permisos
+para modificar las definiciones de los roles.
+
+Los registros nuevos quedan pendientes de verificacion, salvo el primer usuario
+(instalacion inicial). Las cuentas anteriores que no tienen el campo `verificado`
+conservan su acceso; guardar su estado desde el modal lo deja explicito.
+Una cuenta con `verificado: false` no puede iniciar sesion y pierde su sesion
+activa en la siguiente solicitud autenticada. No se permite que un administrador
+se quite a si mismo la verificacion o el permiso de administrar usuarios.
+
+Crear un rol no lo asigna a una cuenta. Asigne el rol desde el modal y compruebe
+que tenga las acciones necesarias, por ejemplo `facturas.consultar`.
+Tambien deben coincidir los roles exigidos por la ruta de la pantalla.
+Los roles se asignan, consultan y validan exclusivamente por ID. Los codigos son
+metadatos del catalogo, no identificadores de autorizacion. La API usa IDs
+ofuscados; MongoDB guarda ObjectId con referencia a Rol.
+Al arrancar, una migracion idempotente convierte los codigos antiguos y los IDs
+en texto de usuarios y rutas a ObjectId. Valida todas las referencias antes de
+escribir y detiene el arranque si un codigo no tiene correspondencia, sin quitar
+restricciones. La semilla identifica su definicion inicial por codigo, pero
+asigna y comprueba el administrador por el ID resultante.
+
+POST /api/roles crea una definicion; PUT /api/roles/:id la actualiza por ID
+ofuscado. Las listas de roles de usuarios y rutas tambien usan IDs ofuscados.
+
+Pruebas del flujo de acceso (sin conectar a MongoDB):
+
+```bash
+node --test test/usuarios-acceso.test.js
+```
+
+
+### Cambio opcional de contrasena
+
+En Administrar usuarios > Editar siempre se muestran Nueva contrasena y
+Confirmar contrasena. El permiso `usuarios.administrar` permite realizar el
+cambio; tambien se reconoce `usuarios.contrasenas` en la validacion del servicio.
+La ruta de administracion sigue requiriendo `usuarios.administrar`.
+
+El boton **Ayuda: usuario o rol** explica el alcance. Sin marcar roles en la
+seccion de contrasena, solo cambia la cuenta editada. Al marcar uno o varios
+roles de esa seccion, la misma clave se aplica a la cuenta editada y a todos
+los usuarios que tengan cualquiera de esos roles. Las casillas de asignacion
+de roles son independientes del alcance de la contrasena.
+
+La interfaz muestra el alcance y solicita confirmacion para el cambio general.
+La operacion guarda estado, roles y claves en una sola transaccion, usa un hash
+bcrypt independiente para cada cuenta e invalida las sesiones anteriores.
+Los usuarios del grupo conservan sus roles y su estado de verificacion.
+No se cambian usuarios futuros ni se almacena una clave en la definicion del rol.
+
+Sin escribir clave se conserva la actual; marcar un alcance por rol requiere
+escribir y confirmar la clave. Se exigen al menos 8 caracteres y hasta 72 bytes
+UTF-8. Las claves nunca se incluyen en respuestas ni en la auditoria de peticiones.

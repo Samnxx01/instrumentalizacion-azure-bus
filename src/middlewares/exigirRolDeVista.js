@@ -1,5 +1,6 @@
 import RutaSeguridad from '../models/rutaSeguridad.js';
 import { rolPermite } from '../rutas/accesoRoles.js';
+import { normalizarRolesDeRutas } from '../rutas/normalizarRoles.js';
 
 // Ejecutar la API de una vista exige, ademas de la accion del rol (permitir), tener uno de los roles
 // configurados para esa vista en rutasseguridad. Sin roles configurados no restringe.
@@ -9,7 +10,8 @@ export const exigirRolDeVista = (componente) => async (req, res, next) => {
         const ruta = await RutaSeguridad.findOne({ componente }, 'componente titulo roles accessType activo')
             .populate('accessType', 'codigo')
             .lean();
-        if (!ruta || rolPermite(req.usuario, ruta)) {
+        const [normalizada] = ruta ? await normalizarRolesDeRutas([ruta]) : [];
+        if (!normalizada || rolPermite(req.usuario, normalizada)) {
             return next();
         }
         return res.status(403).json({

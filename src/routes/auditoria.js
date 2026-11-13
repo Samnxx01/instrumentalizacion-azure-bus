@@ -75,17 +75,19 @@ const validarFecha = (campo) => body(campo).matches(/^\d{4}-\d{2}-\d{2}$/).withM
 const validarFiltros = [
     ...validarNits,
     ...validarLista('facturas', /^[A-Za-z0-9-]+$/, 500),
+    // Correo completo o parte de el, sin espacios
+    ...validarLista('destinatarios', /^[^\s,;]{1,254}$/, 50),
     body('estados').optional().isArray({ max: ESTADOS_AUDITADOS.length }),
     body('estados.*').isIn(ESTADOS_AUDITADOS),
     body('pendientes').optional().isBoolean().toBoolean(),
     body(['desde', 'hasta']).optional({ values: 'falsy' }).matches(/^\d{4}-\d{2}-\d{2}$/),
 ];
 
-const filtrosDe = ({ nits, facturas, estados, pendientes, desde, hasta }) =>
-    ({ nits, facturas, estados, pendientes, desde, hasta });
+const filtrosDe = ({ nits, facturas, destinatarios, estados, pendientes, desde, hasta }) =>
+    ({ nits, facturas, destinatarios, estados, pendientes, desde, hasta });
 
 // POST /api/sendgrid/auditoria
-// body: { nits?: [], facturas?: [], estados?: [], pendientes?, desde?, hasta?, pagina?, porPagina? }
+// body: { nits?: [], facturas?: [], destinatarios?: [], estados?: [], pendientes?, desde?, hasta?, pagina?, porPagina? }
 // Rechazos guardados en Mongo (auditresponsesend), paginados (5 por pagina por defecto)
 router.post(
     '/',

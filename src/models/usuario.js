@@ -6,7 +6,10 @@ const RONDAS_BCRYPT = 10;
 
 const UsuarioSchema = new mongoose.Schema(
     {
-        roles: { type: [String], default: undefined },
+        roles: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Rol' }], default: undefined },
+        // Sin campo: cuenta anterior al flujo de verificacion.
+        verificado: { type: Boolean, default: undefined },
+        versionCredenciales: { type: Number, default: 0, min: 0 },
         correo: {
             type: String,
             required: [true, 'El correo es obligatorio'],
@@ -41,8 +44,8 @@ UsuarioSchema.methods.compararContrasena = function (contrasena) {
 };
 
 UsuarioSchema.methods.toJSON = function () {
-    const { _id, __v, contrasena, ...datos } = this.toObject();
-    return { id: ofuscarId(_id), ...datos };
+    const { _id, __v, contrasena, versionCredenciales, ...datos } = this.toObject();
+    return { id: ofuscarId(_id), ...datos, roles: (datos.roles ?? []).map(ofuscarId) };
 };
 
 export default mongoose.model('Usuario', UsuarioSchema);

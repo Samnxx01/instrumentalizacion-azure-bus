@@ -1,3 +1,4 @@
+import { migrarRolesAIds } from './migrarRolesAIds.js';
 import { rolesService } from './seguridad.js';
 import mongoose from 'mongoose';
 import AccessType from '../models/accessType.js';
@@ -23,6 +24,7 @@ const RUTAS_INICIALES = [
 // Idempotente: agrega los tipos de acceso que falten, crea las rutas solo si la coleccion
 // esta vacia y deja el orden consecutivo (1..n)
 export const cargarSemillas = async () => {
+    await migrarRolesAIds();
     await rolesService.sembrarAdministrador();
     await AccessType.bulkWrite(ACCESS_TYPES.map((tipo) => ({
         updateOne: { filter: { codigo: tipo.codigo }, update: { $setOnInsert: tipo }, upsert: true },

@@ -16,6 +16,7 @@ import rutasRouter from './src/routes/rutas.js'
 import catalogosRouter from './src/routes/catalogos.js'
 import serviciosRouter from './src/routes/servicios.js'
 import notificacionesRouter from './src/routes/notificaciones.js'
+import droppedRouter from './src/routes/dropped.js'
 import { eventosTiempoReal } from './src/core/eventosTiempoReal.js'
 import { usuariosService } from './src/conexion/seguridad.js'
 import autenticar from './src/middlewares/autenticar.js'
@@ -66,6 +67,8 @@ app.use('/api/sendgrid/auditoria', autenticar, exigirRolDeVista('Auditoria'), au
 app.use('/api/sendgrid', autenticar, permitir('facturas.consultar'), exigirRolDeVista('Facturas'), sendgridRouter)
 // Notificaciones de facturas en SQL (dbo.spConsultarNotificacionesFactura); mismo permiso que facturas
 app.use('/api/notificaciones', autenticar, permitir('facturas.consultar'), exigirRolDeVista('NotificacionesFactura'), notificacionesRouter)
+// Envios dropped de SendGrid en vivo (sin asunto: no se pueden asociar a empresa); mismo permiso que facturas
+app.use('/api/dropped', autenticar, permitir('facturas.consultar'), exigirRolDeVista('Dropped'), droppedRouter)
 
 
 

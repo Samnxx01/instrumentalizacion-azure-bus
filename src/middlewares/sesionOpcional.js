@@ -8,8 +8,8 @@ export default async function sesionOpcional(req, res, next) {
     const token = req.cookies?.[COOKIE_SESION];
     if (!token) return next();
     try {
-        const { id } = await verificarToken(token);
-        req.usuario = await usuariosService.obtenerSesion(id);
+        const { id, versionCredenciales } = await verificarToken(token);
+        req.usuario = await usuariosService.obtenerSesion(id, versionCredenciales);
     } catch {
         // Sesion vencida o invalida: se atiende como visitante
     }

@@ -25,7 +25,7 @@ const obtenerExpiracion = () => {
 
 // Devuelve el token (JWE compacto, codificado en base64url) y la fecha en que vence
 export const generarToken = async (usuario) => {
-    const token = await new EncryptJWT({ correo: usuario.correo })
+    const token = await new EncryptJWT({ correo: usuario.correo, versionCredenciales: usuario.versionCredenciales ?? 0 })
         .setProtectedHeader(ALGORITMOS)
         .setSubject(String(usuario._id))
         .setIssuedAt()
@@ -42,5 +42,5 @@ export const verificarToken = async (token) => {
         keyManagementAlgorithms: [ALGORITMOS.alg],
         contentEncryptionAlgorithms: [ALGORITMOS.enc],
     });
-    return { id: payload.sub, correo: payload.correo, expiraEn: new Date(payload.exp * 1000) };
+    return { id: payload.sub, correo: payload.correo, versionCredenciales: payload.versionCredenciales ?? 0, expiraEn: new Date(payload.exp * 1000) };
 };
