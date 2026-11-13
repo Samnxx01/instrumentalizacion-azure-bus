@@ -53,6 +53,7 @@ export const INDIGO_CONFIG = {
   // desde el frontend (colecciones basesauditoria y configuracionsitio)
   // New Relic: solo recibe los rechazos de SendGrid como eventos (Event API); sin APM
   newRelic: {
+    enabled: (process.env.NEW_RELIC_ENABLED || 'true').toLowerCase() !== 'false',
     // License key (INGEST - LICENSE) o Insert key; una User key (NRAK-) no sirve para enviar eventos
     apiKey: process.env.APIKEY_NEW_RELIC,
     // Id de la key en el panel de New Relic (solo referencia; la Event API no lo usa)

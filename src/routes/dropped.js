@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { body, query, validationResult } from 'express-validator';
 import { buscarDropped, buscarPorDestinatario } from '../sendgrid/logs.js';
-import { estadoSupresion, quitarDeSupresion } from '../sendgrid/supresiones.js';
+import { estadoSupresion, quitarDeSupresion, quitarDeListaSupresion } from '../sendgrid/supresiones.js';
 import { facturasAfectadas } from '../notificaciones/porCorreo.js';
 import { listarReenvios, marcarReenvio } from '../reenvios/reenvios.js';
 import { revisarReenviosAhora } from '../reenvios/watcher.js';
@@ -129,8 +129,7 @@ router.get('/reenvios', query('email').isString().trim().isEmail(), async (req, 
 // POST /api/dropped/quitar-supresion  body: { destinatarios: [{ email, motivos: string[] }] }
 // Quita los correos de las listas de supresion de SendGrid segun el motivo del dropped
 // (Bounced Address -> bounces, Invalid -> invalid_emails). No reenvia los correos descartados.
-router.post(
-    '/quitar-supresion',
+const validarYQuitarSupresion = [
     permitir('supresiones.administrar'),
     body('destinatarios').isArray({ min: 1, max: 1000 }).withMessage('Indique entre 1 y 1000 destinatarios'),
     body('destinatarios.*.email').isString().trim().isEmail().withMessage('Correo invalido'),
@@ -149,6 +148,29 @@ router.post(
             res.status(err.status ?? 500).json({ mensaje: err.message, detalle: err.detalle ?? null });
         }
     }
-);
+];
+
+router.post('/quitar-supresion', ...validarYQuitarSupresion);
+// Los dropped se procesan por motivo para elegir la lista de supresion correspondiente.
+router.delete('/supresiones/dropped', ...validarYQuitarSupresion);
+
+// DELETE /api/dropped/supresiones/:lista  body: { emails: string[] }
+const quitarDeLista = (lista) => [
+    permitir('supresiones.administrar'),
+    body('emails').isArray({ min: 1, max: 1000 }).withMessage('Indique entre 1 y 1000 correos'),
+    body('emails.*').isString().trim().isEmail().withMessage('Correo invalido'),
+    async (req, res) => {
+        if (hayErrores(req, res)) return;
+        try {
+            res.json(await quitarDeListaSupresion(lista, req.body.emails));
+        } catch (err) {
+            console.error(err.message);
+            res.status(err.status ?? 500).json({ mensaje: err.message });
+        }
+    }
+];
+router.delete('/supresiones/bounces', ...quitarDeLista('bounces'));
+router.delete('/supresiones/blocks', ...quitarDeLista('blocks'));
+router.delete('/supresiones/invalid_emails', ...quitarDeLista('invalid_emails'));
 
 export default router;

@@ -5,7 +5,7 @@ export default class EstadoServiciosRepository extends IEstadoServiciosRepositor
     async obtener() {
         const f = this.fuentes;
         return {
-            mongo: f.mongo(), sql: f.sql(), watcher: f.watcher(), limpieza: f.limpieza(),
+            newrelic: f.newrelic(), mongo: f.mongo(), sql: f.sql(), watcher: f.watcher(), limpieza: f.limpieza(),
             configuracion: f.configuracion(), uptime: f.uptime(), sendgrid: await f.sendgrid(),
         };
     }

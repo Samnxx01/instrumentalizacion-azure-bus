@@ -9,6 +9,8 @@ export const LISTAS_SUPRESION = Object.freeze({
     Invalid: 'invalid_emails',
 });
 
+export const LISTAS_ELIMINABLES = Object.freeze(['bounces', 'blocks', 'invalid_emails']);
+
 // Correos por peticion de borrado en lote
 const LOTE = 500;
 
@@ -100,4 +102,21 @@ export const quitarDeSupresion = async (destinatarios) => {
         }
     }
     return { quitados, omitidos };
+};
+
+// Eliminacion explicita por lista, compartiendo el borrado en lotes con el flujo por motivos.
+export const quitarDeListaSupresion = async (lista, emails) => {
+    if (!LISTAS_ELIMINABLES.includes(lista)) {
+        const error = new Error('Lista invalida. Use bounces, blocks o invalid_emails');
+        error.status = 400;
+        throw error;
+    }
+    if (!INDIGO_CONFIG.sendgridApiKey) {
+        throw new Error('SENDGRID_API_KEY no esta configurada');
+    }
+    const unicos = [...new Set(emails)];
+    for (const lote of enLotes(unicos, LOTE)) {
+        await borrarDeLista(lista, lote);
+    }
+    return { quitados: unicos.map((email) => ({ email, listas: [lista] })), omitidos: [] };
 };

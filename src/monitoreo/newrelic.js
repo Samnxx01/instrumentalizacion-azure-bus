@@ -17,9 +17,22 @@ export const EVENTOS_POR_LOTE = 500;
 const MAX_TEXTO = 4000;
 
 const { newRelic } = INDIGO_CONFIG;
+let ultimaComprobacion = null;
+export const reiniciarEstadoNewRelic = () => { ultimaComprobacion = null; };
+
+export const estadoServicioNewRelic = () => {
+    if (!newRelic.enabled) return { estado: 'inactivo', detalle: 'Integracion desactivada mediante NEW_RELIC_ENABLED' };
+    const problema = problemaConfiguracion();
+    if (problema) return { estado: 'sin_configurar', detalle: problema };
+    return ultimaComprobacion ?? {
+        estado: 'configurado',
+        detalle: `Configuracion validada para la region ${newRelic.region}. Pendiente del primer envio de eventos`,
+    };
+};
 
 // null si esta listo para enviar; si no, el motivo
 export const problemaConfiguracion = () => {
+    if (!newRelic.enabled) return 'Integracion desactivada mediante NEW_RELIC_ENABLED';
     if (!newRelic.apiKey || !newRelic.account) {
         return 'Faltan APIKEY_NEW_RELIC y/o ACCOUNT en el .env';
     }
@@ -52,17 +65,29 @@ export const enviarEventos = async (eventos) => {
     // Las Insert keys (NRII-) van en X-Insert-Key; las License keys en Api-Key
     const cabeceraClave = newRelic.apiKey.startsWith('NRII-') ? 'X-Insert-Key' : 'Api-Key';
 
-    const respuesta = await fetch(URL_EVENTOS[newRelic.region](newRelic.account), {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Content-Encoding': 'gzip',
-            [cabeceraClave]: newRelic.apiKey,
-        },
-        // Comprimido en el pool de hilos de Node: no detiene las demas peticiones mientras comprime
-        body: await gzip(JSON.stringify(eventos.map(limpiar))),
-    });
+    let respuesta;
+    const inicio = Date.now();
+    try {
+        respuesta = await fetch(URL_EVENTOS[newRelic.region](newRelic.account), {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Content-Encoding': 'gzip',
+                [cabeceraClave]: newRelic.apiKey,
+            },
+            // Comprimido en el pool de hilos de Node: no detiene las demas peticiones mientras comprime
+            body: await gzip(JSON.stringify(eventos.map(limpiar))),
+        });
 
+    } catch (error) {
+        ultimaComprobacion = { estado: 'sin_conexion', detalle: 'Fallo la conexion del ultimo envio a New Relic', comprobadoEn: new Date().toISOString(), latenciaMs: Date.now() - inicio };
+        throw error;
+    }
+    ultimaComprobacion = {
+        estado: respuesta.ok ? 'disponible' : 'error',
+        detalle: respuesta.ok ? 'New Relic acepto el ultimo envio de eventos' : 'New Relic rechazo el ultimo envio de eventos',
+        comprobadoEn: new Date().toISOString(), codigoHttp: respuesta.status, latenciaMs: Date.now() - inicio,
+    };
     if (!respuesta.ok) {
         const detalle = await respuesta.text().catch(() => '');
         throw new Error(`New Relic rechazo los eventos (HTTP ${respuesta.status})${detalle ? `: ${detalle.slice(0, 300)}` : ''}`);
