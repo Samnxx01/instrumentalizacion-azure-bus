@@ -209,7 +209,7 @@ export default class RechazoRepository extends IRechazoRepository {
     }
 
     correosAMinusculas({ session } = {}) {
-        return RechazoSendgrid.updateMany({ toEmail: /[A-Z]/ }, [{ $set: { toEmail: { $toLower: '$toEmail' } } }], { session });
+        return RechazoSendgrid.updateMany({ toEmail: /[A-Z]/ }, [{ $set: { toEmail: { $toLower: '$toEmail' } } }], { session, updatePipeline: true });
     }
 
     async eliminarPorIds(ids, { session } = {}) {

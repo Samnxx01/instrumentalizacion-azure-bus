@@ -34,12 +34,13 @@ const esperaPorLimite = (respuesta, intento) => {
 // Consulta los Email Logs de SendGrid (POST /v3/logs)
 // query: filtro de SendGrid, ej: `to_email = "a@b.com" AND status IN ('delivered')`
 // limit: cantidad maxima de mensajes (la API no soporta paginacion)
-export const consultarLogs = async ({ query, limit = 10 }) => {
+export const consultarLogs = async ({ query, limit = 10, signal }) => {
     if (!INDIGO_CONFIG.sendgridApiKey) {
         throw new Error('SENDGRID_API_KEY no esta configurada');
     }
 
     for (let intento = 1; ; intento++) {
+        signal?.throwIfAborted();
         const respuesta = await fetch(SENDGRID_LOGS_URL, {
             method: 'POST',
             headers: {
@@ -47,6 +48,7 @@ export const consultarLogs = async ({ query, limit = 10 }) => {
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify({ query, limit }),
+            signal,
         });
 
         if (respuesta.status === 429 && intento <= MAX_REINTENTOS) {
@@ -157,13 +159,13 @@ const masAntiguo = (messages) => messages.reduce(
 
 // SendGrid no pagina: dentro de un lote se pide de nuevo con el limite superior en el envio mas
 // antiguo recibido hasta traer menos de limit. -> { messages, incompleto }
-const paginarLote = async ({ condiciones, rango, limit, limite }) => {
+const paginarLote = async ({ condiciones, rango, limit, limite, signal }) => {
     const mensajes = [];
     let fin = rango.fin;
 
     for (let pagina = 0; pagina < MAX_PAGINAS; pagina++) {
         const query = [...condiciones, ...condicionesFechas({ inicio: rango.inicio, fin })].filter(Boolean).join(' AND ');
-        const { messages = [] } = await limite(() => consultarLogs({ query, limit }));
+        const { messages = [] } = await limite(() => consultarLogs({ query, limit, signal }));
         mensajes.push(...messages);
 
         if (messages.length < limit) {
@@ -199,16 +201,16 @@ const lotesDiarios = ({ inicio, fin }) => {
 // Trae todos los envios del rango. Primero una consulta por el rango completo; si trae limit
 // (hay mas), el resto del rango se parte en lotes diarios que se consultan en paralelo.
 // condiciones: filtros de SendGrid que se unen con AND. -> { messages, incompleto }
-const consultarTodo = async ({ condiciones, rango, limit, limite }) => {
+const consultarTodo = async ({ condiciones, rango, limit, limite, signal }) => {
     const query = [...condiciones, ...condicionesFechas(rango)].filter(Boolean).join(' AND ');
-    const { messages = [] } = await limite(() => consultarLogs({ query, limit }));
+    const { messages = [] } = await limite(() => consultarLogs({ query, limit, signal }));
     if (messages.length < limit) {
         return { messages, incompleto: false };
     }
 
     // Lo recibido cubre desde el envio mas antiguo hasta fin; los lotes cubren el resto
     const lotes = lotesDiarios({ inicio: rango.inicio, fin: masAntiguo(messages) });
-    const respuestas = await Promise.all(lotes.map((lote) => paginarLote({ condiciones, rango: lote, limit, limite })));
+    const respuestas = await Promise.all(lotes.map((lote) => paginarLote({ condiciones, rango: lote, limit, limite, signal })));
     return {
         messages: [messages, ...respuestas.map((r) => r.messages)].flat(),
         incompleto: respuestas.some((r) => r.incompleto),
@@ -336,14 +338,14 @@ export const buscarPorDestinatario = async ({ email, limit = 1000, desde, hasta 
 // Envios dropped (SendGrid no los envio por la lista de supresion). SendGrid los guarda sin asunto,
 // por eso no se pueden buscar por empresa ni factura: solo por fechas y destinatarios.
 // Mismos lotes diarios y paginacion que buscarFacturasVarias.
-export const buscarDropped = async ({ limit = 1000, desde, hasta, destinatarios } = {}) => {
+export const buscarDropped = async ({ limit = 1000, desde, hasta, destinatarios, signal } = {}) => {
     const rango = rangoFechas({ desde, hasta });
     const limite = crearLimite(CONSULTAS_SIMULTANEAS);
     const busquedas = condicionesDestinatarios(destinatarios)
         .map((destinatario) => [destinatario, "status IN ('dropped')"].filter(Boolean));
 
     const respuestas = await enParalelo(
-        busquedas.map((condiciones) => () => consultarTodo({ condiciones, rango, limit, limite })),
+        busquedas.map((condiciones) => () => consultarTodo({ condiciones, rango, limit, limite, signal })),
         CONSULTAS_SIMULTANEAS,
     );
     return unirRespuestas(respuestas);

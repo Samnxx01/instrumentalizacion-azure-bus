@@ -217,7 +217,7 @@ export const eliminarDuplicados = async () => {
     }
 
     // Correos guardados antes de normalizar: a minusculas, igual que los nuevos
-    await RechazoSendgrid.updateMany({ toEmail: /[A-Z]/ }, [{ $set: { toEmail: { $toLower: '$toEmail' } } }]);
+    await RechazoSendgrid.updateMany({ toEmail: /[A-Z]/ }, [{ $set: { toEmail: { $toLower: '$toEmail' } } }], { updatePipeline: true });
 
     const grupos = await gruposDuplicados();
     const ids = grupos.flatMap((g) => g.ids.slice(1));
