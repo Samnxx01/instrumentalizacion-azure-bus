@@ -1,12 +1,15 @@
 import { Router } from 'express';
 import { body, query, validationResult } from 'express-validator';
-import { buscarDropped, buscarPorDestinatario } from '../sendgrid/logs.js';
+import { buscarPorDestinatario } from '../sendgrid/logs.js';
 import { estadoSupresion, quitarDeSupresion, quitarDeListaSupresion } from '../sendgrid/supresiones.js';
 import { facturasAfectadas } from '../notificaciones/porCorreo.js';
 import { listarReenvios, marcarReenvio } from '../reenvios/reenvios.js';
 import { revisarReenviosAhora } from '../reenvios/watcher.js';
 import { permitir } from '../auth/permisos.js';
 
+import SupresionesActualesService from '../services/SupresionesActualesService.js';
+import { INDIGO_CONFIG } from '../env/env.js';
+const supresionesActuales = new SupresionesActualesService(() => INDIGO_CONFIG.sendgridApiKey);
 const router = Router();
 
 const hayErrores = (req, res) => {
@@ -18,26 +21,24 @@ const hayErrores = (req, res) => {
     return true;
 };
 
-// POST /api/dropped/consultar  body: { desde?, hasta?, destinatarios?: string[] }
-// Consulta en vivo los envios dropped de SendGrid (solo lectura). Todos los filtros son opcionales;
-// desde/hasta: dias de Colombia YYYY-MM-DD (inclusivos), dentro de los 30 dias de SendGrid.
-router.post(
-    '/consultar',
-    body(['desde', 'hasta']).optional({ values: 'falsy' }).matches(/^\d{4}-\d{2}-\d{2}$/).isISO8601({ strict: true })
-        .withMessage('Fecha invalida; use YYYY-MM-DD'),
-    body('destinatarios').default([]).isArray({ max: 50 }).withMessage('destinatarios debe ser una lista de maximo 50'),
-    body('destinatarios.*').isString().trim().isLength({ min: 1, max: 254 }),
-    async (req, res) => {
-        if (hayErrores(req, res)) return;
-
-        try {
-            const { desde, hasta, destinatarios } = req.body;
-            res.json(await buscarDropped({ desde, hasta, destinatarios }));
-        } catch (err) {
-            console.error('❌', err.message, err.detalle ?? '');
-            res.status(err.status ?? 500).json({ mensaje: err.message, detalle: err.detalle ?? null });
-        }
-    }
+// Estado actual de las listas de supresion; no consulta Email Logs.
+router.post('/consultar',
+ body('destinatarios').default([]).isArray({ max: 50 }),
+ body('destinatarios.*').isString().bail().trim().toLowerCase().isLength({ min: 1, max: 254 })
+  .custom(valor => /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(valor) || /^@?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(valor)),
+ async (req, res) => {
+  if (hayErrores(req, res)) return;
+  const control = new AbortController();
+  const cancelar = () => { if (!res.writableEnded) control.abort(); };
+  res.on('close', cancelar);
+  try {
+   const filtros = req.body.destinatarios;
+   const datos = await supresionesActuales.listar({ filtros, signal: control.signal });
+   if (!control.signal.aborted) res.json(datos);
+  } catch (err) {
+   if (!control.signal.aborted && !res.destroyed) res.status(err.status ?? 502).json({ mensaje: err.status ? err.message : 'No se pudo completar la consulta de supresiones actuales.' });
+  } finally { res.off('close', cancelar); }
+ }
 );
 
 // POST /api/dropped/trazabilidad  body: { email, desde?, hasta? }
