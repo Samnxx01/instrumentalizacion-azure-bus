@@ -7,6 +7,7 @@ import bodyParser from 'body-parser'
 import cookieParser from 'cookie-parser'
 import conexion from './src/conexion/bd.js'
 import sendgridRouter from './src/routes/sendgrid.js'
+import sendgridIpsRouter from './src/routes/sendgridIps.js'
 import auditoriaRouter from './src/routes/auditoria.js'
 import configuracionRouter from './src/routes/configuracion.js'
 import rolesRouter from './src/routes/roles.js'
@@ -17,6 +18,7 @@ import catalogosRouter from './src/routes/catalogos.js'
 import serviciosRouter from './src/routes/servicios.js'
 import notificacionesRouter from './src/routes/notificaciones.js'
 import droppedRouter from './src/routes/dropped.js'
+import empresasDominiosRouter from './src/routes/empresasDominios.js'
 import { eventosTiempoReal } from './src/core/eventosTiempoReal.js'
 import { usuariosService } from './src/conexion/seguridad.js'
 import autenticar from './src/middlewares/autenticar.js'
@@ -64,10 +66,12 @@ app.use('/api/catalogos', autenticar, catalogosRouter)
 // Logo publico (GET); cambiarlo o quitarlo exige sesion (ver el router)
 app.use('/api/configuracion', configuracionRouter)
 app.use('/api/sendgrid/auditoria', autenticar, exigirRolDeVista('Auditoria'), auditoriaRouter)
+app.use('/api/sendgrid-ips', autenticar, permitir('sendgrid.ips.administrar'), exigirRolDeVista('AccesoIpSendgrid'), sendgridIpsRouter)
 app.use('/api/sendgrid', autenticar, permitir('facturas.consultar'), exigirRolDeVista('Facturas'), sendgridRouter)
 // Notificaciones de facturas en SQL (dbo.spConsultarNotificacionesFactura); mismo permiso que facturas
 app.use('/api/notificaciones', autenticar, permitir('facturas.consultar'), exigirRolDeVista('NotificacionesFactura'), notificacionesRouter)
 // Envios dropped de SendGrid en vivo (sin asunto: no se pueden asociar a empresa); mismo permiso que facturas
+app.use('/api/empresas-dominios', autenticar, empresasDominiosRouter)
 app.use('/api/dropped', autenticar, permitir('facturas.consultar'), exigirRolDeVista('Dropped'), droppedRouter)
 
 
